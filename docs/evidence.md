@@ -749,6 +749,20 @@ ID  DATE                           REVISION
 ## Task 8 — Drift, pruning and project guardrails
 For each drill: **prediction (written first)**, commands, observed output, and one
 sentence on whether the prediction held and which principle or setting explains it.
+
+### Drill 1 — drift in dev is reverted (self-heal)
+
+**Prediction (written before running the experiment).**
+`argocd/applications/tasktracker-dev.yaml` sets
+`syncPolicy.automated.selfHeal: true`. The chart declares the backend
+Deployment's `replicas` through `.Values.backend.replicaCount: 1`, so Git
+says the backend has one replica. If I scale the live Deployment to 3 with
+`kubectl scale`, I expect: Argo CD marks the Application **OutOfSync**
+within the reconciliation window (60s + 10s jitter), self-heal triggers a
+sync that **restores `spec.replicas` to 1**, the two extra Pods are deleted,
+and the Application returns to **Synced + Healthy** — all without any
+human action and without any change to Git.
+
 - [ ] Drill 1 — drift in dev is reverted (self-heal)
 - [ ] Drill 2 — drift in staging is reported, not reverted
 - [ ] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
