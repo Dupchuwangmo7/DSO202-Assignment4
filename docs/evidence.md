@@ -763,7 +763,51 @@ sync that **restores `spec.replicas` to 1**, the two extra Pods are deleted,
 and the Application returns to **Synced + Healthy** — all without any
 human action and without any change to Git.
 
-- [ ] Drill 1 — drift in dev is reverted (self-heal)
+The prediction was committed as `b367119` BEFORE the experiment was run
+— commit timestamp is the proof-of-order.
+
+**Experiment and observed output.**
+
+```
+$ grep -A1 'backend:' environments/dev/values.yaml | grep replicaCount
+  replicaCount: 1                         ← Git desired
+
+$ kubectl get deploy tasktracker-task-tracker-backend -n dso202-dev -o jsonpath='{.spec.replicas}'
+1                                         ← live matches Git
+
+$ kubectl scale deploy/tasktracker-task-tracker-backend -n dso202-dev --replicas=3
+deployment.apps/tasktracker-task-tracker-backend scaled
+# drift introduced at 21:08:37
+
+$ kubectl get pods -n dso202-dev -l tier=backend
+tasktracker-task-tracker-backend-7d595754cf-wjgmn   0/1   ContainerCreating   0s
+tasktracker-task-tracker-backend-7d595754cf-z5pwl   1/1   Running             5d19h
+tasktracker-task-tracker-backend-7d595754cf-zq86v   0/1   ContainerCreating   0s
+
+# polling at 5s intervals immediately after
+t=  0s  app=Synced/Healthy  replicas=1
+SELF-HEAL COMPLETE at t=0s
+
+$ kubectl get pods -n dso202-dev -l tier=backend
+tasktracker-task-tracker-backend-7d595754cf-wjgmn   1/1   Terminating   10s   ← scale-back
+tasktracker-task-tracker-backend-7d595754cf-z5pwl   1/1   Running       5d19h ← original
+tasktracker-task-tracker-backend-7d595754cf-zq86v   1/1   Terminating   10s   ← scale-back
+
+$ git log --oneline -3     # no commits added - Git unchanged
+b367119 Task 8 drill 1: write prediction before experiment
+c37c431 evidence: Task 7 - …
+cf3b16c Promote staging to v1.2.0
+```
+
+**Verdict: prediction held (faster than expected).** The reconciliation
+window is a *maximum*; Argo CD also reacts to its own live-state
+watch, so detection was closer to 1–2s than 60s. The principle
+illustrated is **drift immutability under auto-sync**: with
+`selfHeal: true`, nobody can change a live object in a way the
+controller doesn't immediately undo, and Git stays the single source
+of truth without any human action.
+
+- [x] Drill 1 — drift in dev is reverted (self-heal)
 - [ ] Drill 2 — drift in staging is reported, not reverted
 - [ ] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
 - [ ] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
