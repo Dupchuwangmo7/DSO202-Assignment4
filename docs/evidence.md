@@ -882,7 +882,60 @@ PersistentVolumeClaims, decrypted Secrets) would survive. I will not
 run the destructive half of that scenario; I will show that the
 annotation is present and explain the effect.
 
-- [ ] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
+**Result (observed).**
+
+Prediction committed first as `e24ca41` on 2026-11-30, so the result
+below was written against a prediction already in Git.
+
+Step 1 — add `platform/dev/drill3-cm.yaml` (commit `c80d06c`), push,
+refresh `platform-dev`:
+
+```text
+$ argocd app get platform-dev --refresh | grep drill3
+ConfigMap  dso202-dev  drill3-prune-target  Synced  configmap/drill3-prune-target created
+
+$ kubectl get configmap drill3-prune-target -n dso202-dev -o yaml | grep -A1 '^data:'
+data:
+  note: If this ConfigMap disappears after the file is removed from Git, pruning works.
+```
+
+The ConfigMap carries the tracking id
+`platform-dev:/ConfigMap:dso202-dev/drill3-prune-target` — Argo CD
+owns it.
+
+Step 2 — delete the file (commit `0935c66`), push, refresh. Argo CD
+immediately flagged the object as **OutOfSync** (extra in cluster,
+absent from Git) and the next reconciliation pruned it:
+
+```text
+$ argocd app get platform-dev | tail
+Sync Status:  Synced to main (0935c66)
+Health Status: Healthy
+(no drill3-prune-target row)
+
+$ kubectl get configmap drill3-prune-target -n dso202-dev
+Error from server (NotFound): configmaps "drill3-prune-target" not found
+```
+
+The namespace was unaffected:
+
+```text
+$ kubectl get namespace dso202-dev
+NAME         STATUS   AGE
+dso202-dev   Active   5d23h
+
+$ kubectl get namespace dso202-dev -o jsonpath='{.metadata.annotations}'
+{"argocd.argoproj.io/sync-options":"Prune=false",
+ "argocd.argoproj.io/tracking-id":"platform-dev:/Namespace:dso202-dev/dso202-dev",
+ ...}
+```
+
+Both halves of the prediction held: prune ran for the ConfigMap, and
+the `Prune=false` annotation on the namespace means the namespace (and
+everything the workloads created inside it) is safe from the same
+mechanism.
+
+- [x] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
 - [ ] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
 
 ## Task 9 — Rebuild from Git
