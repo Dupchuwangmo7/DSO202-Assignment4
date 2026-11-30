@@ -591,15 +591,160 @@ LOGS tab to appear for reviewer.
 ![Reviewer terminal transcript — context '*' on reviewer, two-app scope, can-i get logs → yes after the step-4 RBAC patch, sync and proj get platform both PermissionDenied](screenshots/task6-reviewer-pod-logs.png)
 
 ## Task 7 — A release, a faulty release, and recovery
-- [ ] pull request list (titles and numbers, or a screenshot)
-- [ ] `git log --oneline --graph --decorate -n 15`
-- [ ] `argocd app history tasktracker-dev` and `… tasktracker-staging`
-- [ ] step 5 observations: new/old backend Pod, sync status, health, smoke test, frontend
-- [ ] the exact log line from the failing backend Pod
-- [ ] the refusal text from `argocd app rollback tasktracker-dev`
-- [ ] dev and staging state after revert, fix-forward, and promotion to v1.2.0
-- [ ] `argocd app history tasktracker-staging` contains NO revision with the faulty backend
-- [ ] Q5 answered in README
+
+### Pull request list
+
+| # | Title | Base → Head | Merge commit | Role |
+|---|---|---|---|---|
+| 1 | `v1.1: expose APP_RELEASE to the backend` | `main ← release/v1.1` | `9ab3437` | Clean release. Dev auto-syncs; tag `v1.1.0` cut on this commit; staging promoted from `v1.0.0` → `v1.1.0`. |
+| 2 | `v1.2: bump backend image to 1.2 (FAULTY)` | `main ← release/v1.2-broken` | `932f12e` | **Deliberate failure.** Backend image tag set to `1.2` which does not exist in the registry. Dev auto-syncs → ImagePullBackOff → Degraded after `progressDeadlineSeconds: 120s`. |
+| 3 | `Revert faulty backend tag 1.2 (recovery)` | `main ← fix/revert-v1.2-broken` | `ff81bc4` | Reverts commit from PR #2. Argo CD CLI rollback was refused (see below); `git revert` is the GitOps answer. |
+| 4 | `v1.2 fix-forward: APP_RELEASE=v1.2.0` | `main ← fix/bump-app-release-v1.2` | `4e681fc` | "Fix-forward" after cleanup — tag `v1.2.0` cut on this commit; staging promoted to `v1.2.0`. |
+
+### `git log --oneline --graph --decorate -n 15`
+
+```
+*   4e681fc (HEAD -> main, tag: v1.2.0, origin/main) Merge pull request #4 from Dupchuwangmo7/fix/bump-app-release-v1.2
+|\
+| * d4c704d v1.2 fix-forward: APP_RELEASE=v1.2.0 in both environments
+|/
+*   ff81bc4 Merge pull request #3 from Dupchuwangmo7/fix/revert-v1.2-broken
+|\
+| * a9d2faf Revert faulty backend tag 1.2 (recovery for Task 7)
+|/
+*   932f12e Merge pull request #2 from Dupchuwangmo7/release/v1.2-broken
+|\
+| * a7d8c30 release/v1.2: bump backend image to 1.2 (FAULTY - no such image)
+|/
+* 340ebad Promote staging to v1.1.0
+*   9ab3437 (tag: v1.1.0) Merge pull request #1 from Dupchuwangmo7/release/v1.1
+|\
+| * 549186f v1.1: expose APP_RELEASE to the backend (chart untouched)
+|/
+* …
+```
+
+Every stage of the incident — the faulty merge, the moment it was caught,
+the revert, the clean fix-forward — remains in history and is auditable.
+
+### Failure observations (after PR #2 merged, dev auto-synced to `932f12e`)
+
+```
+$ kubectl get pods -n dso202-dev -l tier=backend
+NAME                                                READY   STATUS             AGE
+tasktracker-task-tracker-backend-75bb5fcd64-pxkn7   1/1     Running            10m    ← old v1.1 pod, kept by rolling update
+tasktracker-task-tracker-backend-7cd94fc9b6-trpz5   0/1     ImagePullBackOff   2m11s  ← new v1.2 pod, cannot pull
+```
+
+`argocd app wait` captured the transition precisely:
+
+```
+application 'tasktracker-dev' health state has transitioned from Progressing to Degraded
+```
+
+Status after `progressDeadlineSeconds: 120s` expired: **Synced + Degraded**
+— the cluster matched Git, the Deployment just couldn't roll out. This is
+the clearest live example of the gap in Q3.
+
+### Exact failing-pod message
+
+```
+reason:  ImagePullBackOff
+message: Back-off pulling image "sarojsanyasi/dso202-backend:1.2":
+         ErrImagePull: rpc error: code = NotFound desc =
+         failed to pull and unpack image "docker.io/sarojsanyasi/dso202-backend:1.2":
+         failed to resolve reference "docker.io/sarojsanyasi/dso202-backend:1.2":
+         docker.io/sarojsanyasi/dso202-backend:1.2: not found
+```
+
+### `argocd app rollback tasktracker-dev` — refused
+
+```
+$ argocd app rollback tasktracker-dev 0
+rpc error: code = FailedPrecondition desc =
+  rollback cannot be initiated when auto-sync is enabled
+```
+
+See README Q5 for the explanation: with automated sync the controller
+would immediately resync the cluster back to what Git says, so Argo CD
+refuses the rollback rather than entering a fight. Recovery goes through
+Git instead (PR #3).
+
+### Staging was unaffected throughout the failure
+
+While dev was Degraded:
+
+```
+NAME                  SYNC     HEALTH    REVISION
+tasktracker-staging   Synced   Healthy   9ab3437         ← v1.1.0, unchanged
+
+$ kubectl exec deploy/tasktracker-task-tracker-backend -n dso202-staging -- printenv APP_RELEASE
+v1.1.0
+```
+
+Staging's `Manual` sync policy did not auto-pick the faulty commit; its
+workloads kept running the known-good v1.1.0.
+
+### After revert → fix-forward → promotion to v1.2.0
+
+```
+$ kubectl get application -n argocd
+NAME                  SYNC     HEALTH    REVISION
+platform-dev          Synced   Healthy   cf3b16c
+platform-staging      Synced   Healthy   cf3b16c
+root                  Synced   Healthy   cf3b16c
+sealed-secrets        Synced   Healthy   2.20.0
+tasktracker-dev       Synced   Healthy   4e681fc     ← main tip
+tasktracker-staging   Synced   Healthy   4e681fc     ← tag v1.2.0
+
+$ kubectl exec deploy/tasktracker-task-tracker-backend -n dso202-dev     -- printenv APP_RELEASE
+v1.2.0
+$ kubectl exec deploy/tasktracker-task-tracker-backend -n dso202-staging -- printenv APP_RELEASE
+v1.2.0
+```
+
+### `argocd app history tasktracker-staging` — faulty commit absent
+
+```
+$ argocd app history tasktracker-staging
+SOURCE  https://github.com/Dupchuwangmo7/DSO202-Assignment4.git
+ID   DATE                           REVISION
+0    2026-11-25 00:16:53 +0600 +06  v1.0.0 (5a0672c)
+1    2026-11-25 01:10:37 +0600 +06  v1.1.0 (9ab3437)
+2    2026-11-30 20:37:04 +0600 +06  v1.2.0 (4e681fc)
+```
+
+```
+$ argocd app history tasktracker-staging | grep -E 'a7d8c30|932f12e' | wc -l
+0
+```
+
+**No revision in staging history contains the faulty backend
+(`a7d8c30`) or its merge (`932f12e`).** The manual-sync promotion gate
+did its job.
+
+For contrast, dev's history also shows only successful revisions —
+Argo CD never recorded `932f12e` as a revision because the Deployment
+never became Healthy under it:
+
+```
+$ argocd app history tasktracker-dev
+ID  DATE                           REVISION
+0   2026-11-25 00:13:26 +0600 +06  main (56b7a73)
+1   2026-11-25 01:08:32 +0600 +06  main (9ab3437)
+2   2026-11-25 01:22:34 +0600 +06  main (ff81bc4)    ← recovery
+3   2026-11-25 01:29:23 +0600 +06  main (4e681fc)    ← fix-forward
+```
+
+- [x] pull request list (titles and numbers, or a screenshot)
+- [x] `git log --oneline --graph --decorate -n 15`
+- [x] `argocd app history tasktracker-dev` and `… tasktracker-staging`
+- [x] step 5 observations: new/old backend Pod, sync status, health, smoke test, frontend
+- [x] the exact log line from the failing backend Pod
+- [x] the refusal text from `argocd app rollback tasktracker-dev`
+- [x] dev and staging state after revert, fix-forward, and promotion to v1.2.0
+- [x] `argocd app history tasktracker-staging` contains NO revision with the faulty backend
+- [x] Q5 answered in README
 
 ## Task 8 — Drift, pruning and project guardrails
 For each drill: **prediction (written first)**, commands, observed output, and one
