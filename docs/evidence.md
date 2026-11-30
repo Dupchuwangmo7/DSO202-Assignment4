@@ -936,6 +936,30 @@ everything the workloads created inside it) is safe from the same
 mechanism.
 
 - [x] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
+
+### Drill 4 — project rejects `ResourceQuota`; staging unaffected, and why
+
+**Prediction (written before running the experiment).**
+`argocd/projects/dso202.yaml` lists six kinds under
+`namespaceResourceWhitelist` (Deployment, StatefulSet, Service,
+ConfigMap, ServiceAccount, Job). `ResourceQuota` is deliberately
+absent — a workload Application must not be able to raise or redefine
+its own quota; that belongs to the platform layer.
+
+I will add a template file to `charts/tasktracker/templates/` that
+renders a `ResourceQuota`. Dev's Application tracks `main`, so the new
+object will reach dev's reconciliation on the next sync. Staging's
+Application is pinned to tag `v1.2.0` (an immutable ref), so the new
+commit will not reach staging and the change cannot even be *seen* by
+`tasktracker-staging` — never mind applied.
+
+I expect `tasktracker-dev` to go `OutOfSync`, its sync to fail with a
+message naming `ResourceQuota` and the project, and the live
+namespace to have no new `ResourceQuota`. The staging Application
+should stay `Synced` to `v1.2.0` and `Healthy`, confirming the dual
+property of the project (whitelist enforcement) and the staging
+pinning (immutable target revision) together.
+
 - [ ] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
 
 ## Task 9 — Rebuild from Git
