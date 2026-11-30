@@ -21,19 +21,29 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: dso202
-  source:
-    repoURL: https://github.com/Dupchuwangmo7/DSO202-Assignment4.git
-    # Dev tracks a moving reference: every merge to main is deployed.
-    targetRevision: main
-    path: charts/tasktracker
-    helm:
-      # Fixed release name, so that object names are identical in every
-      # environment; the namespace is what distinguishes them.
-      releaseName: tasktracker
-      # Paths are relative to the chart directory (charts/tasktracker), so two
-      # levels up reaches the repository root.
-      valueFiles:
-        - ../../environments/dev/values.yaml
+  # Task 10 (bonus) — multi-source Application.
+  # Argo CD 2.6+ lets an Application reference several sources at once. The
+  # chart source renders the templates; a second source is referenced by the
+  # alias `values-source` and its `environments/dev/values.yaml` is fed to the
+  # chart through `valueFiles` with the `$values-source/...` prefix. Having a
+  # named sources list is what the brief's bonus asks for; the paragraph in
+  # README explains when splitting is actually worth the ceremony.
+  sources:
+    - repoURL: https://github.com/Dupchuwangmo7/DSO202-Assignment4.git
+      # Dev tracks a moving reference: every merge to main is deployed.
+      targetRevision: main
+      path: charts/tasktracker
+      helm:
+        # Fixed release name, so that object names are identical in every
+        # environment; the namespace is what distinguishes them.
+        releaseName: tasktracker
+        # `$values-source` is the alias of the second source below, so Argo CD
+        # knows which repo revision to read the file from.
+        valueFiles:
+          - $values-source/environments/dev/values.yaml
+    - repoURL: https://github.com/Dupchuwangmo7/DSO202-Assignment4.git
+      targetRevision: main
+      ref: values-source
   destination:
     server: https://kubernetes.default.svc
     namespace: dso202-dev
