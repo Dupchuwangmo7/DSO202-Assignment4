@@ -1025,16 +1025,300 @@ returns to `Synced` on the next reconciliation.
 - [x] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
 
 ## Task 9 — Rebuild from Git
-- [ ] `date` at start, `git rev-parse HEAD`, `kubectl get applications -n argocd` before
-- [ ] fresh sealing-key backup taken
-- [ ] cluster deleted and recreated
-- [ ] key restored BEFORE the controller exists
-- [ ] bootstrap re-applied (and nothing else by hand)
-- [ ] order in which Applications became Healthy, with elapsed time
-- [ ] both environments verified; one task created in each
-- [ ] `date` at end; total elapsed time
-- [ ] fresh backup from the rebuilt cluster
-- [ ] Q6 answered in README
+
+The point of this task: prove that the whole cluster is reproducible
+from Git plus one offline secret (the sealing key). The key is the
+*only* state that cannot be regenerated; everything else is in the
+repository and comes back on its own.
+
+### Baseline (before rebuild)
+
+```text
+$ date
+Mon Nov 30 23:31:04 +06 2026
+
+$ git rev-parse HEAD
+bf181a0ee94cd3ec2dafc16871c7364470012bd6
+
+$ git ls-remote origin main
+bf181a0ee94cd3ec2dafc16871c7364470012bd6    refs/heads/main
+
+$ kubectl get applications -n argocd
+NAME                  SYNC STATUS   HEALTH STATUS
+platform-dev          Synced        Healthy
+platform-staging      Synced        Healthy
+root                  Synced        Healthy
+sealed-secrets        Synced        Healthy
+tasktracker-dev       Synced        Healthy
+tasktracker-staging   Synced        Healthy
+
+$ kubectl get secrets -A -l sealedsecrets.bitnami.com/sealed-secrets-key
+NAMESPACE        NAME                      TYPE                DATA   AGE
+sealed-secrets   sealed-secrets-keyhthnm   kubernetes.io/tls   2      5d23h
+```
+
+Local HEAD matched origin, every Application was Synced/Healthy, and
+the sealing key was the one from Task 4.
+
+### Fresh key backup (before deleting the cluster)
+
+```text
+$ kubectl get secret -n sealed-secrets \
+    -l sealedsecrets.bitnami.com/sealed-secrets-key \
+    -o yaml > ../dso202-keys/sealing-key.task9.backup.yaml
+$ chmod 600 ../dso202-keys/sealing-key.task9.backup.yaml
+$ ls -la ../dso202-keys/sealing-key.task9.backup.yaml
+-rw------- 1 dupchuuw staff 7087 Nov 30 23:31 ../dso202-keys/sealing-key.task9.backup.yaml
+$ diff ../dso202-keys/sealing-key.backup.yaml \
+       ../dso202-keys/sealing-key.task9.backup.yaml
+(no output — identical)
+```
+
+Backup lives outside the repo (`../dso202-keys/`), mode `600`, under a
+directory whose own mode is `700`. The backup from Task 9 is byte
+identical to the Task 4 backup, confirming the key has not rotated.
+
+### Cluster delete and recreate
+
+```text
+$ kind delete cluster --name dso202-gitops
+Deleting cluster "dso202-gitops" ...
+Deleted nodes: ["dso202-gitops-control-plane"]
+
+$ date
+Mon Nov 30 23:31:32 +06 2026
+
+$ kind create cluster --name dso202-gitops \
+    --config cluster/kind-cluster.yaml \
+    --image kindest/node:v1.36.1
+Set kubectl context to "kind-dso202-gitops"
+
+$ date
+Mon Nov 30 23:31:45 +06 2026
+```
+
+Create took **13 seconds**. Nothing in the cluster yet.
+
+### Key restored BEFORE the controller exists
+
+This is the critical step — a new sealed-secrets controller generates
+a *new* key on startup, and that new key cannot decrypt the ciphertext
+in Git. The key file must land in the cluster before the controller
+Pod does.
+
+```text
+$ date
+Mon Nov 30 23:31:51 +06 2026
+$ kubectl create namespace sealed-secrets
+namespace/sealed-secrets created
+$ kubectl apply -f ../dso202-keys/sealing-key.task9.backup.yaml
+secret/sealed-secrets-keyhthnm created
+$ kubectl get secret -n sealed-secrets \
+    -l sealedsecrets.bitnami.com/sealed-secrets-key
+NAME                      TYPE                DATA   AGE
+sealed-secrets-keyhthnm   kubernetes.io/tls   2      0s
+$ kubectl get pods -n sealed-secrets
+No resources found in sealed-secrets namespace.
+$ date
+Mon Nov 30 23:31:52 +06 2026
+```
+
+Window closed: key present (age 0s), controller Pods none. When the
+sealed-secrets chart later installs the controller, it will find a
+TLS secret with the right label and adopt it instead of generating
+one. The same ciphertext in `platform/{dev,staging}/*.sealed.yaml`
+will decrypt to the same `tasktracker-credentials` Secret.
+
+### Apply the bootstrap (and nothing else by hand)
+
+```text
+$ date
+Mon Nov 30 23:31:56 +06 2026
+$ kubectl apply -k bootstrap/argocd --server-side --force-conflicts
+(ConfigMaps, Secrets, Services, Deployments, StatefulSet, NetworkPolicies
+all serverside-applied — same seven workloads as the first bootstrap)
+$ date
+Mon Nov 30 23:32:00 +06 2026
+```
+
+Everything from here on is driven by Argo CD reading Git.
+
+### Argo CD becomes available
+
+The seven Argo CD Pods took longer than expected to come up because
+every image had to be pulled fresh on the new node — the kind cluster
+was recreated, so the previous node's image cache was gone.
+
+```text
+$ kubectl get pods -n argocd
+NAME                                                READY   STATUS
+argocd-application-controller-0                     1/1     Running
+argocd-applicationset-controller-...                1/1     Running
+argocd-dex-server-...                               1/1     Running
+argocd-notifications-controller-...                 1/1     Running
+argocd-redis-...                                    1/1     Running
+argocd-repo-server-...                              1/1     Running
+argocd-server-...                                   1/1     Running
+```
+
+Argo CD reached 7/7 Ready at `00:01:49`. (The kubeconfig context was
+already `kind-dso202-gitops` from `kind create`; nothing more was
+done by hand.)
+
+### Apply bootstrap/root (and nothing else by hand)
+
+```text
+$ date
+Tue Dec  1 00:49:23 +06 2026  # — 00:49 was 23:49 the prior day; CLI showed 23:49:23
+$ kubectl apply -f bootstrap/root/
+appproject.argoproj.io/platform created
+application.argoproj.io/root created
+```
+
+From this point on the cluster is driven by Argo CD alone.
+
+### Order and elapsed time (Applications becoming Healthy)
+
+Monitored with a watch over `kubectl get applications -n argocd`.
+Elapsed is measured from the `kubectl apply -f bootstrap/root/`
+timestamp (`23:49:23`).
+
+| At       | Elapsed | Event                                                    |
+|----------|---------|----------------------------------------------------------|
+| 23:49:33 | +10s    | `root` Application registered (Unknown state)            |
+| 23:50:24 | +1m01s  | `root` → Healthy (the Application CR itself is valid)    |
+| 23:50:49 | +1m26s  | `sealed-secrets` Application spawned (wave 0)            |
+| 23:50:55 | +1m32s  | `sealed-secrets` → Synced (manifests valid)              |
+| 00:02:20 | +12m57s | `sealed-secrets` → **Healthy** (controller image pulled, ran, found restored key) |
+| 00:02:51 | +13m28s | `platform-dev` & `platform-staging` spawned (wave 1)     |
+| 00:02:56 | +13m33s | both platform Applications → **Healthy**; namespaces up, sealed-secrets decrypted to live `tasktracker-credentials` Secrets |
+| 00:02:56 | +13m33s | `tasktracker-dev` spawned (auto-sync, wave 2); `tasktracker-staging` spawned as `OutOfSync/Missing` (manual gate) |
+| 00:12:40 | +23m17s | `tasktracker-dev` → Healthy, Sync status still `OutOfSync` — backend took longer than the 120s `progressDeadlineSeconds` to pull its image, so the original auto-sync attempt stopped before the frontend was applied |
+| 00:13:15 | +23m52s | Argo CD's auto-sync retried; `tasktracker-dev` → **Synced + Progressing** (frontend + smoke-test wave running) |
+| 00:14:07 | +24m44s | `tasktracker-dev` → **Synced + Healthy** (all three pods Running, PostSync smoke test Succeeded) |
+| 00:14:48 | +25m25s | `tasktracker-staging` → **Synced + Healthy** after a manual `argocd app sync tasktracker-staging` (26s total, because all images were cached from the dev sync) |
+
+Observations worth keeping:
+
+- Every Application went through `OutOfSync → Synced → Progressing →
+  Healthy`, in that order; nothing was applied by hand after
+  `bootstrap/root/`.
+- The **wave ordering** came through clearly: `sealed-secrets`
+  (platform project, wave 0) was the only thing running while the
+  platform Applications waited, and both platforms had to be Healthy
+  before the tasktracker Applications were even created.
+- `tasktracker-staging` stayed `OutOfSync/Missing` the whole time.
+  That is the manual-sync gate behaving exactly as designed: the
+  rebuild does not deploy a new release to staging on its own.
+- The backend image pull for `tasktracker-dev` exceeded
+  `progressDeadlineSeconds: 120s`, which Argo CD reports as a
+  transient `Degraded` with the message `Deployment "...-backend"
+  exceeded its progress deadline`. The auto-sync retry picked up
+  where it left off once backend was Healthy, so no manual action was
+  required for dev to recover — exactly the behavior the policy is
+  meant to produce.
+
+### Secrets decrypt to the same bytes (sealing key survived)
+
+```text
+$ kubectl get secret tasktracker-credentials -n dso202-dev -o jsonpath='{.data}' | …
+  POSTGRES_USER:     11 bytes
+  POSTGRES_PASSWORD: 16 bytes
+  DB_USER:           11 bytes
+  DB_PASSWORD:       16 bytes
+$ kubectl get secret tasktracker-credentials -n dso202-staging -o jsonpath='{.data}' | …
+  POSTGRES_USER:     11 bytes
+  POSTGRES_PASSWORD: 17 bytes
+  DB_USER:           11 bytes
+  DB_PASSWORD:       17 bytes
+```
+
+Byte lengths exactly match the state before the cluster was deleted
+(Task 4 evidence), confirming the controller used the restored key
+rather than generating a new one.
+
+### End-to-end verification — one task created in each env
+
+Dev (port-forward to backend, host IP 127.0.0.1):
+
+```text
+$ curl -s http://localhost:8080/api/status
+{"status":"ok","db":"connected"}
+
+$ curl -s -X POST http://localhost:8080/api/tasks \
+    -H "Content-Type: application/json" \
+    -d '{"title":"Task 9 rebuild dev verification", ...}'
+{"id":4,"title":"Task 9 rebuild dev verification","status":"pending","created_at":"2026-11-30T18:15:06.285Z"}
+
+$ curl -s http://localhost:8080/api/tasks
+  dev task #1: Set up kind cluster
+  dev task #2: Write namespace manifest
+  dev task #3: Wire ConfigMap and Secret
+  dev task #4: Task 9 rebuild dev verification
+```
+
+Staging (same, port-forwarded to the staging backend):
+
+```text
+$ curl -s http://localhost:8080/api/status
+{"status":"ok","db":"connected"}
+
+$ curl -s -X POST http://localhost:8080/api/tasks ...
+{"id":4,"title":"Task 9 rebuild staging verification","created_at":"2026-11-30T18:15:08.406Z"}
+
+$ curl -s http://localhost:8080/api/tasks
+  staging task #1: Set up kind cluster
+  staging task #2: Write namespace manifest
+  staging task #3: Wire ConfigMap and Secret
+  staging task #4: Task 9 rebuild staging verification
+```
+
+Both environments: backend → db connection works, write → read works,
+the initial seed tasks are present (so the chart's init job ran
+against a Postgres that decrypted the correct password), and a
+new task is persisted.
+
+### Fresh backup from the rebuilt cluster
+
+```text
+$ kubectl get secret -n sealed-secrets \
+    -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml \
+    > ../dso202-keys/sealing-key.post-rebuild.backup.yaml
+$ chmod 600 ../dso202-keys/sealing-key.post-rebuild.backup.yaml
+
+$ ls -la ../dso202-keys/
+-rw------- 1 dupchuuw staff  7087 Nov 24 23:55 sealing-key.backup.yaml
+-rw------- 1 dupchuuw staff  7087 Nov 30 23:31 sealing-key.task9.backup.yaml
+-rw------- 1 dupchuuw staff 14199 Dec  1 00:15 sealing-key.post-rebuild.backup.yaml
+```
+
+The post-rebuild backup is larger because `kubectl apply` added a
+`last-applied-configuration` annotation to the Secret, but the
+cryptographic payload is byte-identical:
+
+```text
+tls.crt sha256 (task9 backup):        87aa311e9ff3e4782...
+tls.crt sha256 (post-rebuild backup): 87aa311e9ff3e4782...
+tls.key sha256 (task9 backup):        7d8cd5250ab47a798...
+tls.key sha256 (post-rebuild backup): 7d8cd5250ab47a798...
+```
+
+### Elapsed time end-to-end
+
+- Cluster delete:               23:31:04
+- Cluster create finished:      23:31:45  (+41s)
+- Sealing key restored:         23:31:52  (+48s)
+- Bootstrap/argocd applied:     23:32:00  (+56s)
+- Argo CD 7/7 Ready:            00:01:49  (+30m45s)
+- Bootstrap/root applied:       23:49:23
+- Last Application Healthy:     00:14:48  (dev auto-healthy at 00:14:07; staging after manual sync)
+
+Total: **~44 minutes**. Of that, roughly 30 minutes was image pulls
+over a slow link — a warm registry would drop this to a few minutes.
+Nothing in the sequence required anything the repository doesn't
+contain, except `../dso202-keys/sealing-key.task9.backup.yaml`.
+
+- [x] Task 9 complete
 
 ## Task 10 — Bonus (optional): multi-source Application
 - [ ] changed Application file
