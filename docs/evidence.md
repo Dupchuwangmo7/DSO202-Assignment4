@@ -808,6 +808,19 @@ controller doesn't immediately undo, and Git stays the single source
 of truth without any human action.
 
 - [x] Drill 1 — drift in dev is reverted (self-heal)
+### Drill 2 — drift in staging is reported, not reverted
+
+**Prediction (written before running the experiment).**
+`argocd/applications/tasktracker-staging.yaml` has `syncPolicy: automated:`
+*absent* — staging uses manual sync by design. If I scale the staging
+backend to 3 the same way, I expect: Argo CD **detects** the drift and
+marks the Application **OutOfSync**, but **does not revert** the live
+object. The three Pods stay running; `argocd app diff` shows the
+difference; it clears only when I either run `argocd app sync
+tasktracker-staging` myself or run `kubectl scale … --replicas=1`
+by hand. This is the point of the manual gate: a reviewer gets to
+see the deviation before anything is reconciled.
+
 - [ ] Drill 2 — drift in staging is reported, not reverted
 - [ ] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
 - [ ] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
