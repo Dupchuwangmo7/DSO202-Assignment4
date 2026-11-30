@@ -960,7 +960,69 @@ should stay `Synced` to `v1.2.0` and `Healthy`, confirming the dual
 property of the project (whitelist enforcement) and the staging
 pinning (immutable target revision) together.
 
-- [ ] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
+**Result (observed).**
+
+Prediction committed as `3f36d3a` on 2026-11-30 before the smuggled
+template was added as `c0430b7`. The order is in `git log`.
+
+With `charts/tasktracker/templates/drill4-quota.yaml` present and
+pushed, Argo CD reconciled `tasktracker-dev` and reported the quota
+as `Unknown / Missing` with the exact project-whitelist message:
+
+```text
+$ argocd app get tasktracker-dev --refresh
+Sync Status:  OutOfSync from main (c0430b7)
+Health Status: Healthy
+GROUP  KIND            NAMESPACE   NAME                   STATUS   MESSAGE
+       ResourceQuota   dso202-dev  drill4-smuggled-quota  Unknown  resource :ResourceQuota is not permitted in project dso202
+```
+
+A manual `argocd app sync tasktracker-dev` was refused the same way,
+with the full operationState message pulled from the Application CR:
+
+```text
+$ kubectl get application tasktracker-dev -n argocd \
+    -o jsonpath='{.status.operationState.message}'
+one or more synchronization tasks are not valid: resource :ResourceQuota
+is not permitted in project dso202. Retrying attempt #5 at 5:28PM.
+```
+
+The live namespace still contained only the platform's own quota —
+the smuggled one was **never created**:
+
+```text
+$ kubectl get resourcequota -n dso202-dev
+NAME           REQUEST       LIMIT       AGE
+dso202-quota   pods: 3/8 ...             5d23h
+```
+
+Staging was not touched. Its Application still pointed at the pinned
+tag, so the new commit could not reach it:
+
+```text
+$ argocd app get tasktracker-staging --refresh | grep -E "(Target|Sync|Health)"
+Target:         v1.2.0
+Sync Status:    Synced to v1.2.0 (4e681fc)
+Health Status:  Healthy
+```
+
+Two guarantees held together:
+
+1. **Project whitelist** — `argocd/projects/dso202.yaml` lists six
+   namespaced kinds and nothing else. Any manifest for another kind
+   is rejected at sync time with the message above, no matter which
+   Application carries it. The reviewer cannot grant their own quota
+   by editing the chart.
+2. **Staging pinning** — `tasktracker-staging` targets tag `v1.2.0`,
+   which resolves to a commit older than the smuggled one. Even if
+   the smuggled change had passed the whitelist, it could not reach
+   staging without an explicit edit to that `targetRevision` and a
+   manual sync. This is the dev → staging approval gate in action.
+
+Cleanup commit `0d7a1d4` removed the template. `tasktracker-dev`
+returns to `Synced` on the next reconciliation.
+
+- [x] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
 
 ## Task 9 — Rebuild from Git
 - [ ] `date` at start, `git rev-parse HEAD`, `kubectl get applications -n argocd` before
