@@ -859,6 +859,29 @@ exactly the gate the brief wants staging to have: a reviewer sees the
 drift in `argocd app diff` before anyone commits to acting on it.
 
 - [x] Drill 2 — drift in staging is reported, not reverted
+### Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
+
+**Prediction (written before running the experiment).**
+`argocd/applications/platform-dev.yaml` has
+`syncPolicy.automated.prune: true`. If I add a small throwaway object
+file (`platform/dev/drill3-cm.yaml` holding a one-off `ConfigMap`),
+push, and wait for Argo CD to sync, I expect the ConfigMap to appear
+in `dso202-dev`. If I then delete that file from Git and push again, I
+expect `platform-dev` to show the ConfigMap as **OutOfSync (extra —
+should be pruned)**, Argo CD to prune it on the next reconciliation,
+and the ConfigMap to vanish from the live namespace — again without
+any human action.
+
+Separately, `platform/dev/namespace.yaml` carries the annotation
+`argocd.argoproj.io/sync-options: Prune=false`. That annotation is
+**per-object** and overrides the Application-level prune policy for
+that one resource. If the whole platform-dev source tree were deleted,
+Argo CD would still refuse to prune the namespace, so the namespace
+(and everything the chart's workloads created inside it — Pods,
+PersistentVolumeClaims, decrypted Secrets) would survive. I will not
+run the destructive half of that scenario; I will show that the
+annotation is present and explain the effect.
+
 - [ ] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
 - [ ] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
 
