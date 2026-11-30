@@ -220,3 +220,26 @@ See brief §7. One concern per directory: `bootstrap/` is applied by hand once
 per cluster; `argocd/` is watched by the root Application; `platform/` holds
 per-environment plain manifests; `charts/` holds the application chart;
 `environments/` holds only what differs between environments.
+
+## 8. Task 10 bonus — the multi-source Application
+
+`argocd/applications/tasktracker-dev.yaml` is a multi-source Application. The
+first source holds the chart (`charts/tasktracker`) and a `valueFiles:` entry
+of the form `$values-source/environments/dev/values.yaml`. The second source
+is pure reference: it carries no `path`, only `ref: values-source`, which
+names a repo + revision that the first source's `$values-source` prefix can
+dereference. `argocd app get tasktracker-dev` shows `Sources:` (plural), one
+line per source.
+
+*When does splitting the sources earn its keep?* Not here — chart and values
+live in the same repository and a single commit changes both atomically. The
+split helps when the chart is **shared and consumed from somewhere else** —
+an upstream chart on a Helm repo, a vendor chart in a different Git
+repository, or an internal platform chart that other teams also use. In
+those cases the application owner wants to pin their chart `targetRevision`
+(for example `18.1.3`) separately from their own values file that lives on
+`main` in their own repo. Multi-source Applications let the chart and values
+have different sources and targetRevisions, so a chart bump becomes a
+reviewed change to one line and does not travel with every values edit. The
+same mechanism is also what the ApplicationSet pattern uses to point many
+Applications at the same chart with per-environment overlays.

@@ -1320,7 +1320,40 @@ contain, except `../dso202-keys/sealing-key.task9.backup.yaml`.
 
 - [x] Task 9 complete
 
-## Task 10 — Bonus (optional): multi-source Application
-- [ ] changed Application file
-- [ ] `argocd app get tasktracker-dev` showing two sources, Synced + Healthy
-- [ ] one paragraph on when separating the sources is useful
+## Task 10 — Bonus: multi-source Application
+
+`argocd/applications/tasktracker-dev.yaml` now defines
+`spec.sources` (plural) with two entries: the chart source
+(`charts/tasktracker` on `main`) and a reference-only second source
+with `ref: values-source`. The chart's `valueFiles:` uses
+`$values-source/environments/dev/values.yaml`, which Argo CD resolves
+against the referenced source's repo+revision.
+
+After `root` was resynced to pick up the commit, the live Application
+CR carries two sources, and `argocd app get` prints them as `Sources:`
+(plural):
+
+```text
+$ argocd app get tasktracker-dev
+Name:               argocd/tasktracker-dev
+Project:            dso202
+Sources:
+- Repo:             https://github.com/Dupchuwangmo7/DSO202-Assignment4.git
+  Target:           main
+  Path:             charts/tasktracker
+  Helm Values:      $values-source/environments/dev/values.yaml
+- Repo:             https://github.com/Dupchuwangmo7/DSO202-Assignment4.git
+  Target:           main
+  Ref:              values-source
+Sync Policy:        Automated (Prune)
+Sync Status:        Synced to main
+Health Status:      Healthy
+```
+
+All workload Pods were Running after the switch, including the
+PostSync smoke-test Job (Succeeded), confirming the two-source
+render produced the same manifests as the single-source one.
+
+- [x] changed Application file (commit `19a67cd`)
+- [x] `argocd app get tasktracker-dev` showing two sources, Synced + Healthy
+- [x] paragraph in README §8 on when separating the sources is useful
