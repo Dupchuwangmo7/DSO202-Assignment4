@@ -821,7 +821,44 @@ tasktracker-staging` myself or run `kubectl scale … --replicas=1`
 by hand. This is the point of the manual gate: a reviewer gets to
 see the deviation before anything is reconciled.
 
-- [ ] Drill 2 — drift in staging is reported, not reverted
+The prediction was committed as `6a1992b` BEFORE the experiment was run.
+
+**Experiment and observed output.**
+
+```
+$ kubectl scale deploy/tasktracker-task-tracker-backend -n dso202-staging --replicas=3
+deployment.apps/tasktracker-task-tracker-backend scaled
+
+# polled at ~30s intervals - Argo CD detects drift but does not revert
+elapsed~30s  app=OutOfSync  backend-pods=3
+elapsed~60s  app=OutOfSync  backend-pods=3
+elapsed~90s  app=OutOfSync  backend-pods=3
+
+$ argocd app diff tasktracker-staging
+===== apps/Deployment dso202-staging/tasktracker-task-tracker-backend ======
+208c208
+<   replicas: 3                  ← live
+>   replicas: 1                  ← Git
+
+# only a manual sync undoes the drift:
+$ argocd app sync tasktracker-staging
+… apps  Deployment  dso202-staging  tasktracker-task-tracker-backend  Synced  Healthy  deployment.apps/… configured
+… batch Job          dso202-staging  tasktracker-smoke-test            Succeeded  PostSync  Reached expected number of succeeded pods
+
+$ kubectl get pods -n dso202-staging -l tier=backend
+tasktracker-task-tracker-backend-…-7l4dj  1/1  Terminating   43s
+tasktracker-task-tracker-backend-…-9dmn5  1/1  Terminating   43s
+tasktracker-task-tracker-backend-…-r8qbt  1/1  Running       33m
+```
+
+**Verdict: prediction held.** The principle is that **detection is
+separate from reconciliation**. Without `selfHeal: true` (and without
+automated sync at all), Argo CD reports every deviation but waits for a
+human — or for another signal — before changing the cluster. This is
+exactly the gate the brief wants staging to have: a reviewer sees the
+drift in `argocd app diff` before anyone commits to acting on it.
+
+- [x] Drill 2 — drift in staging is reported, not reverted
 - [ ] Drill 3 — removing a file prunes the object (and why `Prune=false` protects the namespace)
 - [ ] Drill 4 — the project rejects `ResourceQuota`; exact message; staging unaffected, and why
 
