@@ -1,9 +1,90 @@
-# docs/evidence.md — DSO202 Assignment 4
+# DSO202 Assignment 4 — GitOps Deployment Evidence Report
 
-Command output for every task. Each item shows the command that was run and its
-output. Screenshots are noted where the brief requires them.
+## Report overview
 
-> Status: skeleton. Each section below is filled from a real run.
+- **Repository:** [Dupchuwangmo7/DSO202-Assignment4](https://github.com/Dupchuwangmo7/DSO202-Assignment4)
+- **Evidence period:** 24 November–1 December 2026, as shown in the captured command output
+- **Cluster:** `kind-dso202-gitops`
+- **Kubernetes node image:** `kindest/node:v1.36.1`
+- **Argo CD server:** v3.5.6
+
+### Executive summary
+
+This report records the implementation and verification of a GitOps-managed
+Task Tracker deployment using Argo CD, Helm, Kubernetes, and Sealed Secrets.
+The repository includes declarative Argo CD bootstrap and application
+definitions, separate dev and staging environments, platform-level policy and
+access controls, and a rebuild procedure.
+
+The captured evidence covers chart validation, application health, sealed
+credentials, access-control checks, a release failure and recovery, drift and
+pruning behavior, a clean-cluster rebuild, and the multi-source Application
+bonus. The rebuild evidence reports that the applications returned to
+Synced/Healthy after bootstrap and that both environments passed an
+end-to-end API check.
+
+### Results at a glance
+
+| Assignment task | Result recorded in this report |
+|---|---|
+| 1. Repository and chart contract | Dev and staging chart lint passed; rendered resources were checked against the chart contract. |
+| 2. Argo CD installation | Argo CD server v3.5.6 was installed declaratively; the captured Pods and CRDs were ready. |
+| 3. Projects and root Application | The root Application created the workload project and child Applications from Git. |
+| 4. Platform and secrets | Platform resources, Sealed Secrets, decrypted credentials, quota, and credential-history checks were verified. |
+| 5. Workloads | Dev and staging workloads, smoke tests, sync states, and a CRUD cycle were verified. |
+| 6. Argo CD access control | Reviewer read access and denied actions were tested; the logs permission was enabled. |
+| 7. Release and recovery | The report records a faulty image release, its detection, Git-based recovery, and staging promotion. |
+| 8. Drift and guardrails | Self-heal, manual-sync drift detection, pruning, and project whitelist enforcement were exercised. |
+| 9. Rebuild | The cluster was recreated, the sealing key restored before controller installation, and workloads verified. |
+| 10. Multi-source Application | The dev Application was verified with separate chart and values sources. |
+
+### Screenshot register
+
+These are the screenshots present in `docs/screenshots/` and embedded in the
+relevant task sections below. They are retained as captured; the captions
+describe what each image actually shows.
+
+| Evidence | Screenshot | What it shows |
+|---|---|---|
+| Task 2 | [Applications page screenshot](screenshots/task2-argocd-ui-signed-in.png) | Argo CD v3.5.6 UI after sign-in, before Applications were available; the Applications list is empty at this capture point. |
+| Task 3 | [Root tree screenshot](screenshots/task3-root-app-tree.png) | The root tree, workload project, and five child Applications. The root and dev child are still progressing in this snapshot. |
+| Task 5 | [Dev tree screenshot](screenshots/task5-tasktracker-dev-tree.png) | The dev Application resource tree with healthy workload resources at the time of capture. |
+| Task 6 | [Reviewer transcript screenshot](screenshots/task6-reviewer-pod-logs.png) | Terminal output from the reviewer account: app visibility, permission checks, and denied sync/project access. This is not a screenshot of the Argo CD Pod Logs UI. |
+
+**Evidence limitation:** No Task 7 screenshot is included; the report instead
+records the release, failure, and recovery through command output and Git
+history. The Task 6 image is a reviewer terminal transcript, not the UI view
+of Pod logs. If the assignment specifically requires the reviewer to be shown
+opening Pod logs in the browser, capture and replace/add that UI screenshot
+before submission. Do not present the terminal image as that UI proof.
+
+### Notes on interpreting the evidence
+
+- Command output is transcribed from the recorded runs. Ellipses indicate
+  shortened, nonessential output; they do not represent additional test
+  results.
+- Credential values and private sealing-key contents are intentionally
+  excluded. The report records only key names, byte counts, permissions, and
+  search results where relevant.
+- Tool-version differences are stated in Task 1. In particular, the installed
+  local `argocd` CLI and `kubeseal` versions differ from the versions pinned
+  for the server/controller.
+- The screenshots are historical captures from the dates visible in the
+  images; they do not assert the current live state of the cluster.
+
+### Contents
+
+- [Task 1 — Repository, chart contract and cluster](#task-1--repository-chart-contract-and-cluster)
+- [Task 2 — Install Argo CD declaratively](#task-2--install-argo-cd-declaratively)
+- [Task 3 — AppProjects and the root Application](#task-3--appprojects-and-the-root-application)
+- [Task 4 — Platform layer and Sealed Secrets](#task-4--platform-layer-and-sealed-secrets)
+- [Task 5 — Deliver the workloads](#task-5--deliver-the-workloads)
+- [Task 6 — Access control for Argo CD users](#task-6--access-control-for-argo-cd-users)
+- [Task 7 — A release, a faulty release, and recovery](#task-7--a-release-a-faulty-release-and-recovery)
+- [Task 8 — Drift, pruning and project guardrails](#task-8--drift-pruning-and-project-guardrails)
+- [Task 9 — Rebuild from Git](#task-9--rebuild-from-git)
+- [Task 10 — Multi-source Application](#task-10--bonus-multi-source-application)
+- [Written responses](#written-responses)
 
 ## Task 1 — Repository, chart contract and cluster
 
@@ -585,10 +666,10 @@ LOGS tab to appear for reviewer.
 - [x] three `can-i` results: `get applications` → yes, `sync applications` → no, `get logs` → no
 - [x] `argocd --argocd-context reviewer proj get platform`  (denied)
 - [x] after enabling the logs rule and re-applying bootstrap: `get logs` → yes
-- [x] **screenshot**: reviewer session showing log access → `screenshots/task6-reviewer-pod-logs.png`
+- [x] **screenshot**: reviewer terminal transcript → `screenshots/task6-reviewer-pod-logs.png` (RBAC checks; not the Pod Logs UI)
 - [x] Q4 answered in README
 
-![Reviewer terminal transcript — context '*' on reviewer, two-app scope, can-i get logs → yes after the step-4 RBAC patch, sync and proj get platform both PermissionDenied](screenshots/task6-reviewer-pod-logs.png)
+![Reviewer terminal transcript showing the reviewer context, two visible Applications, get-logs allowed, and sync/project access denied](screenshots/task6-reviewer-pod-logs.png)
 
 ## Task 7 — A release, a faulty release, and recovery
 
@@ -1357,3 +1438,77 @@ render produced the same manifests as the single-source one.
 - [x] changed Application file (commit `19a67cd`)
 - [x] `argocd app get tasktracker-dev` showing two sources, Synced + Healthy
 - [x] paragraph in README §8 on when separating the sources is useful
+
+## Written responses
+
+The following answers are included here so the evidence report can be read
+without relying on a separate document.
+
+### Q1 — Why bootstrap the `platform` project by hand, but create `dso202` from the root Application?
+
+The root Application must belong to a project that already exists, so the
+project cannot be delivered by the root that depends on it. The `platform`
+project is therefore part of the one-time bootstrap. The root can create
+`dso202` from the repository after it exists, keeping the workload project
+version-controlled and reviewable. Allowing workload Applications to target
+the `argocd` namespace would grant them the ability to create Application and
+AppProject objects there, which is administrative capability; the project
+policy restricts that destination to the platform layer.
+
+### Q2 — What does strict SealedSecret scope prevent, and what happens if the sealing key is lost?
+
+Strict scope binds the ciphertext to the Secret's name and namespace. A
+SealedSecret therefore cannot be renamed or moved to another namespace and
+still decrypt. If the matching private sealing key is lost, existing
+SealedSecrets cannot be decrypted with a newly generated key. Recovery
+requires the original plaintext from an approved secret store, sealing it
+against the replacement controller key, and updating the repository. The
+private key must be backed up securely outside Git before a rebuild.
+
+### Q3 — What is the difference between `Synced` and `Healthy`?
+
+`Synced` means the live resources match the desired state from the configured
+Git revision. `Healthy` describes whether those resources are operational,
+such as Pods being ready and rollouts completing. The statuses are
+independent: the faulty dev release was reported as Synced while the backend
+was Degraded, because the cluster matched Git but could not pull the requested
+image. Before the first manual staging sync, staging was OutOfSync/Missing
+because its desired resources had not yet been applied.
+
+### Q4 — How do Argo CD RBAC and Kubernetes RBAC differ?
+
+Kubernetes RBAC controls identities making requests to the Kubernetes API and
+is defined here through Roles and RoleBindings in the platform manifests.
+Argo CD RBAC controls actions within Argo CD, such as viewing Applications,
+synchronizing them, or reading their logs; it is configured in the Argo CD
+RBAC ConfigMap. They are separate authorization layers. The reviewer account
+has Argo CD permissions but no direct Kubernetes credentials. With SSO,
+policies would normally be assigned to identity-provider groups rather than
+local account names.
+
+### Q5 — Why is `argocd app rollback` refused with auto-sync enabled, and why use `git revert`?
+
+An Argo CD rollback changes the cluster to an older revision, but automated
+sync would then reconcile it back to the revision declared in Git. Argo CD
+refuses that conflicting operation. The GitOps recovery is to change the
+desired state in Git and let Argo CD apply it. `git revert` records a new
+commit that undoes the faulty change while preserving the incident and
+recovery history, unlike rewriting shared history.
+
+### Q6(a) — What are the trade-offs of keeping the chart and configuration in one repository?
+
+Keeping them together allows a chart and its values to be changed and reviewed
+in one commit, with one repository and history to submit. The trade-off is
+that users who need to change configuration also have access to the chart,
+increasing the potential blast radius, and chart changes can affect dev as
+soon as its moving `main` revision is reconciled.
+
+### Q6(b) — What remains outside GitOps after a rebuild, and how is it usually managed?
+
+The initial cluster and Argo CD bootstrap, the root Application, the private
+Sealed Secrets key, database contents, and Argo CD's local administrator
+credentials are not fully managed by the workload GitOps flow. A production
+team would typically manage cluster/bootstrap provisioning with
+infrastructure automation, store sealing keys in a protected KMS or vault,
+back up databases to durable storage with tested restores, and replace local
+accounts with identity-provider SSO.
